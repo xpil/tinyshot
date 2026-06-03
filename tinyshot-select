@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+geometry_file="$cache_dir/tinyshot-geometry"
+screenshot_dir="$HOME/Pictures/Screenshots"
+screenshot_file="$screenshot_dir/$(date '+tinyshot-%Y%m%d-%H%M%S-%3N.png')"
+
+mkdir -p "$cache_dir"
+mkdir -p "$screenshot_dir"
+
+geom="$(slop -f '%wx%h+%x+%y')"
+printf '%s\n' "$geom" >"$geometry_file"
+
+maim -u -g "$geom" | tee "$screenshot_file" | xclip -selection clipboard -t image/png

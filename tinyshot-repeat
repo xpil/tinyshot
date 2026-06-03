@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+geometry_file="$cache_dir/tinyshot-geometry"
+screenshot_dir="$HOME/Pictures/Screenshots"
+screenshot_file="$screenshot_dir/$(date '+tinyshot-%Y%m%d-%H%M%S-%3N.png')"
+
+if [[ ! -s "$geometry_file" ]]; then
+  printf 'tinyshot-repeat: no saved geometry found at %s\n' "$geometry_file" >&2
+  exit 1
+fi
+
+geom="$(<"$geometry_file")"
+
+mkdir -p "$screenshot_dir"
+
+maim -u -g "$geom" | tee "$screenshot_file" | xclip -selection clipboard -t image/png
