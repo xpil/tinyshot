@@ -92,6 +92,22 @@ test_select_saves_screenshot_file() {
   assert_eq "png-bytes" "$(cat "$screenshot_file")" "select saves image data"
 }
 
+test_select_reports_missing_dependencies() {
+  local tmp_dir bin_dir output status
+  tmp_dir="$(mktemp -d)"
+  bin_dir="$tmp_dir/bin"
+  mkdir -p "$bin_dir"
+  ln -s /usr/bin/bash "$bin_dir/bash"
+
+  set +e
+  output="$(PATH="$bin_dir" "$ROOT_DIR/tinyshot-select" 2>&1)"
+  status=$?
+  set -e
+
+  assert_eq "127" "$status" "select exits when dependencies are missing"
+  assert_eq $'tinyshot-select: missing required command(s): slop maim xclip\nInstall the missing dependencies and try again.' "$output" "select explains missing dependencies"
+}
+
 test_repeat_uses_saved_geometry() {
   local tmp_dir bin_dir cache_dir
   tmp_dir="$(mktemp -d)"
@@ -163,6 +179,7 @@ test_repeat_fails_without_saved_geometry() {
 
 test_select_stores_geometry_and_copies_screenshot
 test_select_saves_screenshot_file
+test_select_reports_missing_dependencies
 test_repeat_uses_saved_geometry
 test_repeat_saves_screenshot_file
 test_repeat_fails_without_saved_geometry

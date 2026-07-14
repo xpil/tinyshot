@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+required_commands=(slop maim xclip)
+missing_commands=()
+for command in "${required_commands[@]}"; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    missing_commands+=("$command")
+  fi
+done
+
+if ((${#missing_commands[@]} > 0)); then
+  printf 'tinyshot-select: missing required command(s): %s\n' \
+    "${missing_commands[*]}" >&2
+  printf 'Install the missing dependencies and try again.\n' >&2
+  exit 127
+fi
+
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
 geometry_file="$cache_dir/tinyshot-geometry"
 screenshot_dir="$HOME/Pictures/Screenshots"
