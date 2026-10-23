@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-required_commands=(slop maim xclip)
-missing_commands=()
-for command in "${required_commands[@]}"; do
-  if ! command -v "$command" >/dev/null 2>&1; then
-    missing_commands+=("$command")
-  fi
-done
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/tinyshot-common.bash"
 
-if ((${#missing_commands[@]} > 0)); then
-  printf 'tinyshot-select: missing required command(s): %s\n' \
-    "${missing_commands[*]}" >&2
-  printf 'Install the missing dependencies and try again.\n' >&2
-  exit 127
+mkdir -p "$cache_dir" "$screenshot_dir"
+
+if [[ "$backend" == portal ]]; then
+  geom="$(python3 "$portal_helper" select --geometry unused --output "$screenshot_file")"
+  wl-copy --type image/png <"$screenshot_file" {tinyshot_lock_fd}>&-
+  printf '%s\n' "$geom" >"$geometry_file"
+  exit 0
+elif [[ "$backend" == wayland ]]; then
+  if ! geom="$(slurp)"; then
+    printf 'tinyshot-select: selection cancelled or failed; Wayland selection requires a compositor supporting layer-shell.\n' >&2
+    exit 1
+  fi
+else
+  # slop's accelerated overlay can fail with BadValue after some X/GLX
+  # updates. The non-OpenGL overlay avoids those graphics-stack failures.
+  geom="$(slop --noopengl -f '%wx%h+%x+%y')"
+fi
+if [[ -z "$geom" ]]; then
+  printf 'tinyshot-select: no region selected.\n' >&2
+  exit 1
 fi
 
-cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
-geometry_file="$cache_dir/tinyshot-geometry"
-screenshot_dir="$HOME/Pictures/Screenshots"
-screenshot_file="$screenshot_dir/$(date '+tinyshot-%Y%m%d-%H%M%S-%3N.png')"
-
-mkdir -p "$cache_dir"
-mkdir -p "$screenshot_dir"
-
-geom="$(slop -f '%wx%h+%x+%y')"
+capture
 printf '%s\n' "$geom" >"$geometry_file"
-
-maim -u -g "$geom" | tee "$screenshot_file" | xclip -selection clipboard -t image/png
