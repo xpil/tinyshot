@@ -383,6 +383,26 @@ EOF
   exec {held_lock}>&-
 )
 
+test_select_version_option() {
+  local output status
+  set +e
+  output="$("$ROOT_DIR/tinyshot-select" --version 2>&1)"
+  status=$?
+  set -e
+
+  assert_eq "0" "$status" "select exits with status 0 when --version is used"
+  assert_eq "tinyshot-select $(<"$ROOT_DIR/VERSION")" "$output" "select outputs version from VERSION"
+
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  cp "$ROOT_DIR/tinyshot-select" "$tmp_dir/tinyshot-select"
+  printf '9.8.7\n' >"$tmp_dir/VERSION"
+  output="$(TINYSHOT_BACKEND=invalid "$tmp_dir/tinyshot-select" --version)"
+  assert_eq "tinyshot-select 9.8.7" "$output" "select reads installed VERSION without initializing a backend"
+  rm -rf "$tmp_dir"
+}
+
+test_select_version_option
 test_concurrent_invocations
 test_select_stores_geometry_and_copies_screenshot
 test_select_saves_screenshot_file
@@ -396,3 +416,4 @@ test_detection_and_override
 test_gnome_portal_backend
 
 printf 'ok - tinyshot scripts\n'
+

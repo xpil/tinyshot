@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == "--version" ]]; then
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  printf 'tinyshot-select %s\n' "$(<"$script_dir/VERSION")"
+  exit 0
+fi
+
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/tinyshot-common.bash"
 
 mkdir -p "$cache_dir" "$screenshot_dir"

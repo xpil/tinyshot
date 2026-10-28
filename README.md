@@ -26,8 +26,10 @@ It does not work on GNOME. Other desktops with a screenshot portal can use
 
 ## Usage
 
-Keep `tinyshot-common.bash` and `tinyshot-portal.py` alongside both executable
-scripts, including when installing them elsewhere.
+Keep `tinyshot-common.bash`, `tinyshot-portal.py`, and `VERSION` alongside both
+executable scripts, including when installing them elsewhere. Update `VERSION` when
+releasing a new version; `tinyshot-select --version` reads it without requiring a
+working screenshot backend.
 
 Select an area, save the screenshot, copy it to the clipboard, and save its geometry:
 
