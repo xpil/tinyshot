@@ -1,0 +1,7 @@
+{
+  "uuid": "tinyshot@tinyshot.local",
+  "name": "Tinyshot region selection",
+  "description": "Direct desktop region selection for Tinyshot; capture remains in the screenshot portal.",
+  "shell-version": ["50"],
+  "version": 1
+}
