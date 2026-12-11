@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == "--version" ]]; then
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  printf 'tinyshot-select %s\n' "$(<"$script_dir/VERSION")"
+  exit 0
+fi
+
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/tinyshot-common.bash"
+
+mkdir -p "$cache_dir" "$screenshot_dir"
+
+if [[ "$backend" == portal ]]; then
+  geom="$(python3 "$portal_helper" select --geometry unused --output "$screenshot_file")"
+  wl-copy --type image/png <"$screenshot_file" {tinyshot_lock_fd}>&-
+  printf '%s\n' "$geom" >"$geometry_file"
+  exit 0
+elif [[ "$backend" == wayland ]]; then
+  if ! geom="$(slurp)"; then
+    printf 'tinyshot-select: selection cancelled or failed; Wayland selection requires a compositor supporting layer-shell.\n' >&2
+    exit 1
+  fi
+else
+  # slop's accelerated overlay can fail with BadValue after some X/GLX
+  # updates. The non-OpenGL overlay avoids those graphics-stack failures.
+  geom="$(slop --noopengl -f '%wx%h+%x+%y')"
+fi
+if [[ -z "$geom" ]]; then
+  printf 'tinyshot-select: no region selected.\n' >&2
+  exit 1
+fi
+
+capture
+printf '%s\n' "$geom" >"$geometry_file"

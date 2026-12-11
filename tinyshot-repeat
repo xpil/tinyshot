@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/tinyshot-common.bash"
+
+if [[ ! -s "$geometry_file" ]]; then
+  printf 'tinyshot-repeat: no saved geometry found at %s\n' "$geometry_file" >&2
+  exit 1
+fi
+
+geom="$(<"$geometry_file")"
+mkdir -p "$screenshot_dir"
+capture
