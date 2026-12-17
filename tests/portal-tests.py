@@ -103,6 +103,20 @@ class PortalTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 portal.validate_geometry(data, (200, 100))
 
+    def test_kde_layout_and_fractional_coordinate_mapping(self):
+        monitors = [
+            {"name": "left", "x": -1280, "y": 0, "width": 1280, "height": 1024, "scale": 1.25},
+            {"name": "main", "x": 0, "y": -120, "width": 1920, "height": 1080, "scale": 1.5},
+        ]
+        # Composite image scales desktop bounds to captured dimensions. Negative
+        # origins and fractional scales are preserved by the same edge rounding.
+        self.assertEqual(portal.kde_rectangle((10, 20, 100, 50), monitors, (4480, 1620)),
+                         [1805, 198, 141, 72])
+        self.assertEqual(portal.parse_slurp_geometry("-1280,0 1280x1024"),
+                         (-1280.0, 0.0, 1280.0, 1024.0))
+        with self.assertRaisesRegex(RuntimeError, "invalid rectangle"):
+            portal.parse_slurp_geometry("garbage")
+
     def test_native_mapping(self):
         for scale in (1, 1.25, 1.5, 2):
             size = (int(200 * scale), int(100 * scale))

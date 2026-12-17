@@ -16,6 +16,19 @@ if [[ "$backend" == portal ]]; then
   wl-copy --type image/png <"$screenshot_file" {tinyshot_lock_fd}>&-
   printf '%s\n' "$geom" >"$geometry_file"
   exit 0
+elif [[ "$backend" == kde-portal ]]; then
+  if ! geom="$(slurp)"; then
+    printf 'tinyshot-select: selection cancelled or failed.\n' >&2
+    exit 1
+  fi
+  if [[ -z "$geom" ]]; then
+    printf 'tinyshot-select: no region selected.\n' >&2
+    exit 1
+  fi
+  geom="$(python3 "$portal_helper" kde-select --selection "$geom" --output "$screenshot_file")"
+  wl-copy --type image/png <"$screenshot_file" {tinyshot_lock_fd}>&-
+  printf '%s\n' "$geom" >"$geometry_file"
+  exit 0
 elif [[ "$backend" == wayland ]]; then
   if ! geom="$(slurp)"; then
     printf 'tinyshot-select: selection cancelled or failed; Wayland selection requires a compositor supporting layer-shell.\n' >&2

@@ -339,6 +339,37 @@ EOF
   assert_eq "$state" "$(cat "$XDG_CACHE_HOME/tinyshot-geometry-portal")" 'clipboard failure keeps prior region'
 )
 
+test_kde_detection() (
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT
+  mkdir -p "$tmp_dir/bin" "$tmp_dir/cache"
+  cat >"$tmp_dir/bin/kscreen-doctor" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat >"$tmp_dir/bin/flock" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat >"$tmp_dir/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat >"$tmp_dir/bin/wl-copy" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat >"$tmp_dir/bin/slurp" <<'EOF'
+#!/usr/bin/env bash
+printf '10,20 800x600\n'
+EOF
+  chmod +x "$tmp_dir/bin/"*
+  HOME="$tmp_dir/home" XDG_CACHE_HOME="$tmp_dir/cache" PATH="$tmp_dir/bin:/usr/bin:/bin" \
+    XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE TINYSHOT_BACKEND=auto \
+    bash -c 'source "$1/tinyshot-common.bash"; [[ "$backend" == kde-portal ]] && [[ "$geometry_file" == "$XDG_CACHE_HOME/tinyshot-geometry-kde-portal" ]]' _ "$ROOT_DIR"
+)
+
 test_concurrent_invocations() (
   local tmp_dir status=0 output
   tmp_dir="$(mktemp -d)"
@@ -414,6 +445,7 @@ test_repeat_fails_without_saved_geometry
 test_wayland_backend
 test_detection_and_override
 test_gnome_portal_backend
+test_kde_detection
 
 printf 'ok - tinyshot scripts\n'
 

@@ -10,6 +10,7 @@ with automatic X11 / Wayland backend selection.
 - GNOME Wayland / portal: `python3`, PyGObject/GTK 3, `wl-copy`, and a working
   screenshot portal (normally provided by the desktop).
 - Other compatible Wayland compositors: `slurp`, `grim`, `wl-copy`.
+- KDE Plasma Wayland: `slurp`, `kscreen-doctor`, Python GTK/portal dependencies, and `wl-copy`.
 
 On Ubuntu GNOME, install the portal dependencies with:
 
@@ -23,6 +24,19 @@ sudo apt install python3-gi gir1.2-gtk-3.0 wl-clipboard xdg-desktop-portal xdg-d
 The `grim` backend requires screencopy and layer-shell support, such as on Sway.
 It does not work on GNOME. Other desktops with a screenshot portal can use
 `TINYSHOT_BACKEND=portal` explicitly.
+
+On KDE Plasma Wayland, automatic detection uses slurp over the live desktop,
+then captures through the screenshot portal and crops the returned image. `grim`
+is not used. `kscreen-doctor` supplies logical output positions, sizes, and scale
+metadata. The intermediate portal screenshot is decoded in memory and never saved
+as a full-screen image. KDE selection geometry is saved separately; repeat checks
+that the output layout and captured dimensions still match. Slurp reports global
+logical coordinates, including negative monitor origins. Tinyshot maps those
+coordinates to the portal composite using its pixel dimensions and KScreen's
+logical desktop bounds, with outward rounding. This handles uniform integer and
+fractional scaling; KWin's screenshot portal does not publish per-monitor pixel
+placement for mixed-scale composites, so verify crop edges manually in those
+setups.
 
 ## Usage
 
@@ -176,3 +190,13 @@ clipboard. Python tests require the portal Python dependencies. The extension li
 requires `gjs` and mocks Shell actors and D-Bus; it does not run in a real Shell. To include GTK
 selector tests, run them on an isolated display (for example,
 `TINYSHOT_TEST_GUI=1 xvfb-run -a /usr/bin/python3 tests/portal-tests.py` with `xvfb` installed).
+
+For KDE Wayland manual checks: run `./tinyshot-select`, drag in both directions,
+and confirm the selector overlays the live desktop and disappears before the
+portal capture. Verify the saved PNG contains only the selection, paste into an
+image application to inspect clipboard contents, and run `./tinyshot-repeat` to
+capture fresh content from the same region. Check edges against known desktop
+features at 200% and fractional scaling; with multiple monitors, include negative
+offsets, mixed scales, and a selection crossing a monitor boundary. Cancel with
+Escape and confirm no capture or geometry update. Confirm no full-screen PNG is
+created in the screenshot folder or left behind in temporary storage.

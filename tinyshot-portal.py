@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import sys
 import uuid
+import subprocess
+import re
 
 
 def bindings():
@@ -252,14 +254,128 @@ def validate_geometry(data, image_size):
     return rect
 
 
+def kde_layout():
+    """Read KScreen's logical output geometry and scale metadata."""
+    try:
+        raw = subprocess.check_output(["kscreen-doctor", "-j"], text=True,
+                                     stderr=subprocess.PIPE, timeout=10)
+        config = json.loads(raw)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise RuntimeError(f"cannot read KWin output layout: {exc}") from exc
+    monitors = []
+    for output in config.get("outputs", []):
+        if not output.get("enabled") or not output.get("connected"):
+            continue
+        pos, size, scale = output.get("pos", {}), output.get("size", {}), output.get("scale")
+        x, y = pos.get("x"), pos.get("y")
+        w, h = size.get("width"), size.get("height")
+        if any(type(n) not in (int, float) or not math.isfinite(n) for n in (x, y, w, h, scale)) or w <= 0 or h <= 0 or scale <= 0:
+            raise RuntimeError("invalid KScreen output metadata")
+        monitors.append({"name": output.get("name"), "x": x, "y": y,
+                         "width": w, "height": h, "scale": scale})
+    if not monitors:
+        raise RuntimeError("KWin reports no enabled displays")
+    return monitors
+
+
+def parse_slurp_geometry(value):
+    match = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)\s*", value)
+    if not match:
+        raise RuntimeError("slurp returned invalid rectangle geometry")
+    x, y, w, h = map(float, match.groups())
+    if not all(math.isfinite(n) for n in (x, y, w, h)) or w <= 0 or h <= 0:
+        raise RuntimeError("slurp returned invalid rectangle geometry")
+    return x, y, w, h
+
+
+def kde_rectangle(selection, monitors, image_size):
+    """Map global slurp logical coordinates to a portal composite PNG."""
+    x, y, w, h = selection
+    # Portal implementations may compose outputs at their physical scale or
+    # return logical desktop pixels. Their mapping is not part of the portal
+    # API, so require a recognizable dimension model before using the actual
+    # composite-to-logical ratio.
+    left = min(m["x"] for m in monitors); top = min(m["y"] for m in monitors)
+    right = max(m["x"] + m["width"] for m in monitors)
+    bottom = max(m["y"] + m["height"] for m in monitors)
+    # Accept a portal composite whose dimensions are consistent with either
+    # logical desktop pixels or a physical per-output bounding box. Some KWin
+    # portal versions may apply their own composite scaling; in that case the
+    # image-size ratio below is the only observable mapping.
+    physical_w = max(math.ceil(m["x"] * m["scale"]) + math.ceil(m["width"] * m["scale"]) for m in monitors) - min(math.floor(m["x"] * m["scale"]) for m in monitors)
+    physical_h = max(math.ceil(m["y"] * m["scale"]) + math.ceil(m["height"] * m["scale"]) for m in monitors) - min(math.floor(m["y"] * m["scale"]) for m in monitors)
+    uniform = max(m["scale"] for m in monitors)
+    plausible = ((abs(image_size[0] - physical_w) <= len(monitors) or
+                  abs(image_size[0] - math.ceil((right-left)*uniform)) <= len(monitors) or
+                  abs(image_size[0] - (right-left)) <= len(monitors)) and
+                 (abs(image_size[1] - physical_h) <= len(monitors) or
+                  abs(image_size[1] - math.ceil((bottom-top)*uniform)) <= len(monitors) or
+                  abs(image_size[1] - (bottom-top)) <= len(monitors)))
+    if not plausible:
+        raise RuntimeError("portal screenshot does not match KScreen output mapping")
+    if image_size[0] <= 0 or image_size[1] <= 0:
+        raise RuntimeError("portal returned an empty screenshot")
+    # This ratio describes the actual portal composite, including any
+    # compositor-specific mixed-scale placement and rounding.
+    scale_x, scale_y = image_size[0] / (right-left), image_size[1] / (bottom-top)
+    # KWin's logical desktop origins remain the selector coordinate system.
+    l, t = math.floor((x-left)*scale_x), math.floor((y-top)*scale_y)
+    r, b = math.ceil((x+w-left)*scale_x), math.ceil((y+h-top)*scale_y)
+    return validate_geometry({"image_size": list(image_size),
+                              "rectangle": [max(0,l), max(0,t), min(image_size[0],r)-max(0,l),
+                                           min(image_size[1],b)-max(0,t)]}, image_size)
+
+
+def kde_saved_geometry(rectangle, image_size):
+    data = {"image_size": list(image_size), "rectangle": rectangle}
+    try:
+        return validate_geometry(data, image_size)
+    except RuntimeError as exc:
+        raise RuntimeError("portal screenshot dimensions changed; run tinyshot-select again") from exc
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("check", "select", "repeat"))
+    parser.add_argument("mode", choices=("check", "select", "repeat", "kde-select", "kde-repeat"))
     parser.add_argument("--output")
     parser.add_argument("--geometry")
+    parser.add_argument("--selection")
     args = parser.parse_args()
     Gio, GLib, Gtk, Gdk, GdkPixbuf = bindings()
     if args.mode == "check":
+        return
+    if args.mode in ("kde-select", "kde-repeat"):
+        if not args.output or (args.mode == "kde-select" and not args.selection) or (args.mode == "kde-repeat" and not args.geometry):
+            parser.error("--output and mode-specific selection/geometry are required")
+        layout = kde_layout()
+        selection = parse_slurp_geometry(args.selection) if args.mode == "kde-select" else None
+        data = json.loads(args.geometry) if args.geometry else None
+        if data:
+            if data.get("layout") != layout:
+                raise RuntimeError("screen layout changed; run tinyshot-select again")
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        uri = screenshot_uri(bus, Gio, GLib)
+        stream = Gio.File.new_for_uri(uri).read(None)
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_stream(stream, None)
+        finally:
+            stream.close(None)
+        size = (pixbuf.get_width(), pixbuf.get_height())
+        rect = (kde_rectangle(selection, layout, size) if selection is not None else
+                kde_saved_geometry(data.get("rectangle"), size))
+        output = Path(args.output)
+        import tempfile
+        fd, temporary = tempfile.mkstemp(prefix=".tinyshot-", suffix=".png", dir=output.parent)
+        os.close(fd)
+        try:
+            pixbuf.new_subpixbuf(*rect).savev(temporary, "png", [], [])
+            os.replace(temporary, output)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        result = {"image_size": list(size), "rectangle": list(rect), "layout": layout}
+        if args.mode == "kde-select":
+            print(json.dumps(result))
         return
     if not args.output or not args.geometry:
         parser.error("--output and --geometry are required")
