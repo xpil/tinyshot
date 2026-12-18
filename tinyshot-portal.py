@@ -268,9 +268,15 @@ def kde_layout():
             continue
         pos, size, scale = output.get("pos", {}), output.get("size", {}), output.get("scale")
         x, y = pos.get("x"), pos.get("y")
-        w, h = size.get("width"), size.get("height")
-        if any(type(n) not in (int, float) or not math.isfinite(n) for n in (x, y, w, h, scale)) or w <= 0 or h <= 0 or scale <= 0:
+        pixel_w, pixel_h = size.get("width"), size.get("height")
+        if any(type(n) not in (int, float) or not math.isfinite(n)
+               for n in (x, y, pixel_w, pixel_h, scale)) or pixel_w <= 0 or pixel_h <= 0 or scale <= 0:
             raise RuntimeError("invalid KScreen output metadata")
+        # kscreen-doctor's JSON `size` is the mode's physical pixel size,
+        # while `pos` and slurp's global coordinates are logical desktop units.
+        # Convert mode dimensions to logical dimensions before intersecting
+        # selections; this matters especially at 200% scaling.
+        w, h = pixel_w / scale, pixel_h / scale
         monitors.append({"name": output.get("name"), "x": x, "y": y,
                          "width": w, "height": h, "scale": scale})
     if not monitors:
@@ -289,41 +295,58 @@ def parse_slurp_geometry(value):
 
 
 def kde_rectangle(selection, monitors, image_size):
-    """Map global slurp logical coordinates to a portal composite PNG."""
+    """Map global slurp logical coordinates into the portal composite PNG."""
     x, y, w, h = selection
-    # Portal implementations may compose outputs at their physical scale or
-    # return logical desktop pixels. Their mapping is not part of the portal
-    # API, so require a recognizable dimension model before using the actual
-    # composite-to-logical ratio.
-    left = min(m["x"] for m in monitors); top = min(m["y"] for m in monitors)
-    right = max(m["x"] + m["width"] for m in monitors)
-    bottom = max(m["y"] + m["height"] for m in monitors)
-    # Accept a portal composite whose dimensions are consistent with either
-    # logical desktop pixels or a physical per-output bounding box. Some KWin
-    # portal versions may apply their own composite scaling; in that case the
-    # image-size ratio below is the only observable mapping.
-    physical_w = max(math.ceil(m["x"] * m["scale"]) + math.ceil(m["width"] * m["scale"]) for m in monitors) - min(math.floor(m["x"] * m["scale"]) for m in monitors)
-    physical_h = max(math.ceil(m["y"] * m["scale"]) + math.ceil(m["height"] * m["scale"]) for m in monitors) - min(math.floor(m["y"] * m["scale"]) for m in monitors)
-    uniform = max(m["scale"] for m in monitors)
-    plausible = ((abs(image_size[0] - physical_w) <= len(monitors) or
-                  abs(image_size[0] - math.ceil((right-left)*uniform)) <= len(monitors) or
-                  abs(image_size[0] - (right-left)) <= len(monitors)) and
-                 (abs(image_size[1] - physical_h) <= len(monitors) or
-                  abs(image_size[1] - math.ceil((bottom-top)*uniform)) <= len(monitors) or
-                  abs(image_size[1] - (bottom-top)) <= len(monitors)))
-    if not plausible:
-        raise RuntimeError("portal screenshot does not match KScreen output mapping")
     if image_size[0] <= 0 or image_size[1] <= 0:
         raise RuntimeError("portal returned an empty screenshot")
-    # This ratio describes the actual portal composite, including any
-    # compositor-specific mixed-scale placement and rounding.
-    scale_x, scale_y = image_size[0] / (right-left), image_size[1] / (bottom-top)
-    # KWin's logical desktop origins remain the selector coordinate system.
-    l, t = math.floor((x-left)*scale_x), math.floor((y-top)*scale_y)
-    r, b = math.ceil((x+w-left)*scale_x), math.ceil((y+h-top)*scale_y)
-    return validate_geometry({"image_size": list(image_size),
-                              "rectangle": [max(0,l), max(0,t), min(image_size[0],r)-max(0,l),
-                                           min(image_size[1],b)-max(0,t)]}, image_size)
+    # KWin's Screenshot portal returns the physical desktop bounds. The global
+    # PNG origin is the physical position of the top-left-most scaled output.
+    # Because independently scaled outputs can have different origins after
+    # scaling, compute each monitor's physical placement and map intersections
+    # with that monitor individually.
+    physical = []
+    for monitor in monitors:
+        scale = monitor["scale"]
+        physical.append({
+            **monitor,
+            "left": math.floor(monitor["x"] * scale),
+            "top": math.floor(monitor["y"] * scale),
+            "right": math.ceil((monitor["x"] + monitor["width"]) * scale),
+            "bottom": math.ceil((monitor["y"] + monitor["height"]) * scale),
+        })
+    origin_x = min(m["left"] for m in physical)
+    origin_y = min(m["top"] for m in physical)
+    expected_w = max(m["right"] for m in physical) - origin_x
+    expected_h = max(m["bottom"] for m in physical) - origin_y
+    if abs(image_size[0] - expected_w) > len(physical) or abs(image_size[1] - expected_h) > len(physical):
+        raise RuntimeError("portal screenshot does not match KScreen physical output layout")
+
+    crop_left, crop_top = image_size[0], image_size[1]
+    crop_right = crop_bottom = 0
+    covered = False
+    for monitor in physical:
+        # Slurp geometry and KScreen output geometry are in global logical
+        # coordinates. Intersect there, then scale only the local coordinates.
+        ix1 = max(x, monitor["x"])
+        iy1 = max(y, monitor["y"])
+        ix2 = min(x + w, monitor["x"] + monitor["width"])
+        iy2 = min(y + h, monitor["y"] + monitor["height"])
+        if ix2 <= ix1 or iy2 <= iy1:
+            continue
+        covered = True
+        scale = monitor["scale"]
+        px1 = monitor["left"] + math.floor((ix1 - monitor["x"]) * scale) - origin_x
+        py1 = monitor["top"] + math.floor((iy1 - monitor["y"]) * scale) - origin_y
+        px2 = monitor["left"] + math.ceil((ix2 - monitor["x"]) * scale) - origin_x
+        py2 = monitor["top"] + math.ceil((iy2 - monitor["y"]) * scale) - origin_y
+        crop_left = min(crop_left, px1)
+        crop_top = min(crop_top, py1)
+        crop_right = max(crop_right, px2)
+        crop_bottom = max(crop_bottom, py2)
+    if not covered or crop_right <= crop_left or crop_bottom <= crop_top:
+        raise RuntimeError("selected rectangle does not intersect an enabled display")
+    rect = [crop_left, crop_top, crop_right - crop_left, crop_bottom - crop_top]
+    return validate_geometry({"image_size": list(image_size), "rectangle": rect}, image_size)
 
 
 def kde_saved_geometry(rectangle, image_size):
@@ -361,6 +384,8 @@ def main():
         finally:
             stream.close(None)
         size = (pixbuf.get_width(), pixbuf.get_height())
+        if data and (data.get("image_size") != list(size)):
+            raise RuntimeError("portal screenshot dimensions changed; run tinyshot-select again")
         rect = (kde_rectangle(selection, layout, size) if selection is not None else
                 kde_saved_geometry(data.get("rectangle"), size))
         output = Path(args.output)

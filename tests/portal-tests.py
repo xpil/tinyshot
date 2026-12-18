@@ -104,18 +104,40 @@ class PortalTests(unittest.TestCase):
                 portal.validate_geometry(data, (200, 100))
 
     def test_kde_layout_and_fractional_coordinate_mapping(self):
+        # A 200% output has half-resolution logical geometry in KScreen while
+        # slurp reports logical dimensions and the portal PNG is physical.
+        single = [{"name": "DP-1", "x": 0, "y": 0, "width": 1920,
+                   "height": 1080, "scale": 2}]
+        self.assertEqual(portal.kde_rectangle((100, 100, 500, 800), single,
+                                              (3840, 2160)),
+                         [200, 200, 1000, 1600])
+
         monitors = [
             {"name": "left", "x": -1280, "y": 0, "width": 1280, "height": 1024, "scale": 1.25},
             {"name": "main", "x": 0, "y": -120, "width": 1920, "height": 1080, "scale": 1.5},
         ]
-        # Composite image scales desktop bounds to captured dimensions. Negative
-        # origins and fractional scales are preserved by the same edge rounding.
-        self.assertEqual(portal.kde_rectangle((10, 20, 100, 50), monitors, (4480, 1620)),
-                         [1805, 198, 141, 72])
+        # Negative offsets and mixed fractional scales use each monitor's own
+        # local mapping into the physical desktop image.
+        self.assertEqual(portal.kde_rectangle((-100, 100, 200, 200), monitors,
+                                              (4480, 1620)),
+                         [1475, 305, 275, 325])
         self.assertEqual(portal.parse_slurp_geometry("-1280,0 1280x1024"),
                          (-1280.0, 0.0, 1280.0, 1024.0))
         with self.assertRaisesRegex(RuntimeError, "invalid rectangle"):
             portal.parse_slurp_geometry("garbage")
+
+    def test_kscreen_mode_size_is_converted_to_logical_geometry(self):
+        config = {"outputs": [{"enabled": True, "connected": True,
+                   "name": "DP-1", "pos": {"x": 0, "y": 0},
+                   "size": {"width": 3840, "height": 2160}, "scale": 2}]}
+        with patch.object(portal.subprocess, "check_output",
+                          return_value=json.dumps(config)):
+            layout = portal.kde_layout()
+        self.assertEqual(layout, [{"name": "DP-1", "x": 0, "y": 0,
+                                   "width": 1920, "height": 1080, "scale": 2}])
+        self.assertEqual(portal.kde_rectangle((50, 50, 500, 800), layout,
+                                              (3840, 2160)),
+                         [100, 100, 1000, 1600])
 
     def test_native_mapping(self):
         for scale in (1, 1.25, 1.5, 2):
